@@ -1,0 +1,3460 @@
+openapi: 3.1.0
+info:
+  title: Bookstore eCommerce API
+  version: 1.0.0
+  description: |
+    REST API for the Online eCommerce Bookstore platform.
+
+    **Base path:** `/api/v1`
+
+    **Authentication:** Bearer JWT (RS256). Obtain a token via `POST /auth/login`.
+    Endpoints marked **GUEST** are publicly accessible without a token.
+    Endpoints marked **CUSTOMER** require a valid JWT with `role=CUSTOMER` or `role=ADMIN`.
+    Endpoints marked **ADMIN** require a valid JWT with `role=ADMIN`.
+
+    **Error format:** All errors follow [RFC 7807 Problem Details](https://www.rfc-editor.org/rfc/rfc7807).
+
+    **Pagination:** All list endpoints accept `page` (1-based, default 1) and `limit`
+    (default 20, max 100) query parameters and return a `PaginatedMeta` envelope.
+
+    **Correlation ID:** Every response includes an `X-Correlation-Id` header for log tracing.
+  contact:
+    name: Bookstore Platform Team
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local development
+  - url: https://api.bookstore.in/api/v1
+    description: Production
+
+tags:
+  - name: Health
+    description: Liveness and readiness probes
+  - name: Auth
+    description: Registration, login, token refresh, logout, authenticated user profile
+  - name: Categories
+    description: Product category tree and category-scoped book listings
+  - name: Publishers
+    description: Publisher directory and publisher-scoped book listings
+  - name: Authors
+    description: Author directory and author-scoped book listings
+  - name: Books
+    description: Book catalogue with search, filter, sort, and pagination
+  - name: Cart
+    description: Active shopping cart management
+  - name: Addresses
+    description: Delivery address book
+  - name: GiftPoints
+    description: Gift-point balance and ledger
+  - name: Orders
+    description: Order placement, history, buy-again, and cancellation
+  - name: Payments
+    description: Payment initiation, confirmation, and status
+  - name: Recommendations
+    description: Personalised book recommendations
+  - name: Wishlist
+    description: Saved-for-later book list
+  - name: Reviews
+    description: Book reviews and ratings
+
+# ---------------------------------------------------------------------------
+# Security
+# ---------------------------------------------------------------------------
+security: []   # Default: no auth required. Applied per-operation where needed.
+
+components:
+
+  # -------------------------------------------------------------------------
+  # Security Schemes
+  # -------------------------------------------------------------------------
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        RS256-signed JWT. Obtain via `POST /auth/login`.
+        Include as `Authorization: Bearer <token>`.
+
+  # -------------------------------------------------------------------------
+  # Reusable Parameters
+  # -------------------------------------------------------------------------
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      description: 1-based page number (default 1)
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+        example: 1
+
+    LimitParam:
+      name: limit
+      in: query
+      description: Items per page (default 20, max 100)
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+        example: 20
+
+    SortByParam:
+      name: sortBy
+      in: query
+      description: Field to sort by
+      required: false
+      schema:
+        type: string
+        example: price
+
+    SortOrderParam:
+      name: sortOrder
+      in: query
+      description: Sort direction
+      required: false
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: asc
+
+    BookIdParam:
+      name: bookId
+      in: path
+      description: Book UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    CategoryIdParam:
+      name: categoryId
+      in: path
+      description: Category UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    PublisherIdParam:
+      name: publisherId
+      in: path
+      description: Publisher UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    AuthorIdParam:
+      name: authorId
+      in: path
+      description: Author UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    OrderIdParam:
+      name: orderId
+      in: path
+      description: Order UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    AddressIdParam:
+      name: addressId
+      in: path
+      description: Address UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    WishlistItemIdParam:
+      name: itemId
+      in: path
+      description: Wishlist item UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    ReviewIdParam:
+      name: reviewId
+      in: path
+      description: Review UUID
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  # -------------------------------------------------------------------------
+  # Reusable Schemas
+  # -------------------------------------------------------------------------
+  schemas:
+
+    # --- RFC 7807 Problem Details -------------------------------------------
+    ProblemDetails:
+      type: object
+      description: >
+        RFC 7807 Problem Details for HTTP APIs.
+        All error responses use this schema.
+      required:
+        - type
+        - title
+        - status
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI reference identifying the problem type
+          example: https://bookstore.in/problems/validation-error
+        title:
+          type: string
+          description: Short, human-readable summary of the problem
+          example: Validation Error
+        status:
+          type: integer
+          description: HTTP status code
+          example: 422
+        detail:
+          type: string
+          description: Human-readable explanation specific to this occurrence
+          example: "Field 'email' must be a valid email address."
+        instance:
+          type: string
+          format: uri
+          description: URI reference identifying the specific occurrence
+          example: /api/v1/auth/register
+        errors:
+          type: array
+          description: Field-level validation errors (optional)
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+                example: email
+              message:
+                type: string
+                example: Must be a valid email address.
+
+    # --- Pagination Metadata ------------------------------------------------
+    PaginatedMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 142
+        totalPages:
+          type: integer
+          example: 8
+
+    # --- Audit Fields -------------------------------------------------------
+    AuditFields:
+      type: object
+      readOnly: true
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # --- Auth ---------------------------------------------------------------
+    RegisterRequest:
+      type: object
+      required: [firstName, lastName, email, password]
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Priya
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Sharma
+        email:
+          type: string
+          format: email
+          example: priya.sharma@example.in
+        password:
+          type: string
+          writeOnly: true
+          minLength: 8
+          maxLength: 72
+          description: >
+            Minimum 8 characters. Must contain uppercase, lowercase,
+            digit, and special character. Never returned in responses.
+          example: "Str0ng!Pass"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: priya.sharma@example.in
+        password:
+          type: string
+          writeOnly: true
+          example: "Str0ng!Pass"
+
+    AuthTokenResponse:
+      type: object
+      required: [accessToken, expiresIn, tokenType]
+      properties:
+        accessToken:
+          type: string
+          description: Short-lived JWT (15 min). Refresh token set in httpOnly cookie.
+          example: eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...
+        expiresIn:
+          type: integer
+          description: Access token TTL in seconds
+          example: 900
+        tokenType:
+          type: string
+          enum: [Bearer]
+
+    UserProfile:
+      type: object
+      required: [id, email, firstName, lastName, role, giftPointsBalance]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        firstName:
+          type: string
+        lastName:
+          type: string
+        role:
+          type: string
+          enum: [GUEST, CUSTOMER, ADMIN]
+        giftPointsBalance:
+          type: integer
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+
+    # --- Category -----------------------------------------------------------
+    Category:
+      type: object
+      required: [id, name, slug, sortOrder]
+      properties:
+        id:
+          type: string
+          format: uuid
+        parentId:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          example: Programming
+        slug:
+          type: string
+          example: programming
+        sortOrder:
+          type: integer
+          example: 1
+        children:
+          type: array
+          description: Populated only in tree endpoint
+          items:
+            $ref: '#/components/schemas/Category'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CategoryCreateRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        parentId:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Mystery & Thriller
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: mystery-thriller
+        sortOrder:
+          type: integer
+          default: 0
+
+    CategoryUpdateRequest:
+      type: object
+      properties:
+        parentId:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          maxLength: 100
+        slug:
+          type: string
+          maxLength: 120
+        sortOrder:
+          type: integer
+
+    # --- Publisher ----------------------------------------------------------
+    Publisher:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: O'Reilly Media
+        slug:
+          type: string
+          example: oreilly-media
+        website:
+          type: string
+          format: uri
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PublisherWriteRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: O'Reilly Media
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 220
+          example: oreilly-media
+        website:
+          type: string
+          format: uri
+          nullable: true
+          example: https://www.oreilly.com
+
+    # --- Author -------------------------------------------------------------
+    Author:
+      type: object
+      required: [id, fullName, slug]
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+          example: Martin Kleppmann
+        slug:
+          type: string
+          example: martin-kleppmann
+        bio:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AuthorWriteRequest:
+      type: object
+      required: [fullName, slug]
+      properties:
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: Martin Kleppmann
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 220
+          example: martin-kleppmann
+        bio:
+          type: string
+          nullable: true
+
+    # --- Book ---------------------------------------------------------------
+    BookSummary:
+      type: object
+      description: Lightweight book representation used in list responses
+      required: [id, title, price, stockStatus, avgRating]
+      properties:
+        id:
+          type: string
+          format: uuid
+        isbn13:
+          type: string
+          example: "9781449373320"
+        title:
+          type: string
+          example: Designing Data-Intensive Applications
+        subtitle:
+          type: string
+          nullable: true
+        authors:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuthorRef'
+        publisher:
+          $ref: '#/components/schemas/PublisherRef'
+        primaryCategory:
+          $ref: '#/components/schemas/CategoryRef'
+        price:
+          type: number
+          format: double
+          example: 3499.00
+        discountPrice:
+          type: number
+          format: double
+          nullable: true
+          example: 2799.00
+        coverImageUrl:
+          type: string
+          format: uri
+          nullable: true
+        avgRating:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 5
+          example: 4.9
+        reviewCount:
+          type: integer
+          example: 88
+        stockStatus:
+          type: string
+          enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK]
+          description: >
+            IN_STOCK: quantity > 10; LOW_STOCK: 1-10; OUT_OF_STOCK: 0
+        deliveryDaysMin:
+          type: integer
+          example: 3
+        deliveryDaysMax:
+          type: integer
+          example: 7
+
+    BookDetail:
+      allOf:
+        - $ref: '#/components/schemas/BookSummary'
+        - type: object
+          required: [description, deliveryEarliestDate, deliveryLatestDate]
+          properties:
+            description:
+              type: string
+              nullable: true
+            bestSellerRank:
+              type: integer
+              nullable: true
+            isActive:
+              type: boolean
+            deliveryEarliestDate:
+              type: string
+              format: date
+              description: Computed server-side from today + deliveryDaysMin
+              example: "2026-12-02"
+            deliveryLatestDate:
+              type: string
+              format: date
+              description: Computed server-side from today + deliveryDaysMax
+              example: "2026-12-06"
+            tags:
+              type: array
+              description: Secondary category tags
+              items:
+                $ref: '#/components/schemas/CategoryRef'
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+
+    BookCreateRequest:
+      type: object
+      required: [isbn13, title, publisherId, primaryCategoryId, price, deliveryDaysMin, deliveryDaysMax]
+      properties:
+        isbn13:
+          type: string
+          pattern: '^\d{13}$'
+          example: "9781449373320"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+        subtitle:
+          type: string
+          maxLength: 500
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        publisherId:
+          type: string
+          format: uuid
+        primaryCategoryId:
+          type: string
+          format: uuid
+        authorIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+        tagCategoryIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        price:
+          type: number
+          format: double
+          exclusiveMinimum: 0
+          example: 3499.00
+        discountPrice:
+          type: number
+          format: double
+          nullable: true
+          example: 2799.00
+        coverImageUrl:
+          type: string
+          format: uri
+          nullable: true
+        deliveryDaysMin:
+          type: integer
+          minimum: 1
+          example: 3
+        deliveryDaysMax:
+          type: integer
+          minimum: 1
+          example: 7
+        stockQuantity:
+          type: integer
+          minimum: 0
+          default: 0
+
+    BookUpdateRequest:
+      type: object
+      description: Partial update; only provided fields are changed.
+      properties:
+        title:
+          type: string
+          maxLength: 500
+        subtitle:
+          type: string
+          maxLength: 500
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        publisherId:
+          type: string
+          format: uuid
+        primaryCategoryId:
+          type: string
+          format: uuid
+        authorIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+        tagCategoryIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        price:
+          type: number
+          format: double
+          exclusiveMinimum: 0
+        discountPrice:
+          type: number
+          format: double
+          nullable: true
+        coverImageUrl:
+          type: string
+          format: uri
+          nullable: true
+        deliveryDaysMin:
+          type: integer
+          minimum: 1
+        deliveryDaysMax:
+          type: integer
+          minimum: 1
+        stockQuantity:
+          type: integer
+          minimum: 0
+        isActive:
+          type: boolean
+
+    # --- Ref objects (lightweight references in nested structures) -----------
+    AuthorRef:
+      type: object
+      required: [id, fullName, slug]
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        slug:
+          type: string
+
+    PublisherRef:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+
+    CategoryRef:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+
+    # --- Cart ---------------------------------------------------------------
+    CartItem:
+      type: object
+      required: [id, book, quantity, unitPriceSnapshot, lineTotal]
+      properties:
+        id:
+          type: string
+          format: uuid
+        book:
+          $ref: '#/components/schemas/BookSummary'
+        quantity:
+          type: integer
+          minimum: 1
+        unitPriceSnapshot:
+          type: number
+          format: double
+          description: Price captured at time of add
+        lineTotal:
+          type: number
+          format: double
+
+    Cart:
+      type: object
+      required: [id, status, items, subtotal, shippingFee, giftPointsPreviewDiscount, estimatedTotal, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [ACTIVE, CHECKED_OUT, ABANDONED]
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+        subtotal:
+          type: number
+          format: double
+          description: Sum of all line totals
+        shippingFee:
+          type: number
+          format: double
+          description: 0 if subtotal >= 499, else flat fee
+        giftPointsPreviewDiscount:
+          type: number
+          format: double
+          description: >
+            Maximum discount available if user redeems all current gift points.
+            Capped at subtotal.
+        estimatedTotal:
+          type: number
+          format: double
+          description: subtotal + shippingFee (without gift point discount)
+        version:
+          type: integer
+          description: Optimistic lock version
+
+    AddCartItemRequest:
+      type: object
+      required: [bookId, quantity]
+      properties:
+        bookId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+          default: 1
+
+    UpdateCartItemRequest:
+      type: object
+      required: [quantity]
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+          description: Set to 0 to remove the item
+
+    # --- Address ------------------------------------------------------------
+    Address:
+      type: object
+      required: [id, recipientName, line1, city, state, country, postalCode, phone, isDefault]
+      properties:
+        id:
+          type: string
+          format: uuid
+        recipientName:
+          type: string
+          example: Priya Sharma
+        line1:
+          type: string
+          example: 14, Lotus Garden
+        line2:
+          type: string
+          nullable: true
+          example: Sector 21
+        city:
+          type: string
+          example: Bengaluru
+        state:
+          type: string
+          example: Karnataka
+        country:
+          type: string
+          minLength: 2
+          maxLength: 2
+          description: ISO 3166-1 alpha-2
+          example: IN
+        postalCode:
+          type: string
+          example: "560066"
+        phone:
+          type: string
+          example: "+919876543210"
+        isDefault:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AddressWriteRequest:
+      type: object
+      required: [recipientName, line1, city, state, country, postalCode, phone]
+      properties:
+        recipientName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        line1:
+          type: string
+          minLength: 1
+          maxLength: 300
+        line2:
+          type: string
+          maxLength: 300
+          nullable: true
+        city:
+          type: string
+          minLength: 1
+          maxLength: 100
+        state:
+          type: string
+          minLength: 1
+          maxLength: 100
+        country:
+          type: string
+          minLength: 2
+          maxLength: 2
+          default: IN
+        postalCode:
+          type: string
+          minLength: 1
+          maxLength: 20
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 20
+        isDefault:
+          type: boolean
+          default: false
+
+    # --- Gift Points --------------------------------------------------------
+    GiftPointBalance:
+      type: object
+      required: [balance, equivalentDiscount]
+      properties:
+        balance:
+          type: integer
+          minimum: 0
+          example: 350
+        equivalentDiscount:
+          type: number
+          format: double
+          description: balance * 0.10 (₹)
+          example: 35.00
+
+    GiftPointLedgerEntry:
+      type: object
+      required: [id, delta, balanceAfter, reason, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        delta:
+          type: integer
+          description: Positive = credit, negative = debit
+          example: 309
+        balanceAfter:
+          type: integer
+          example: 309
+        reason:
+          type: string
+          enum: [ORDER_EARN, ORDER_REDEEM, CANCEL_REFUND, ADMIN_ADJUST]
+        orderId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    GiftPointRedemptionPreview:
+      type: object
+      required: [pointsAvailable, maxRedeemablePoints, maxDiscount]
+      properties:
+        pointsAvailable:
+          type: integer
+          example: 350
+        maxRedeemablePoints:
+          type: integer
+          description: Min(balance, floor(subtotal / 0.10))
+          example: 350
+        maxDiscount:
+          type: number
+          format: double
+          example: 35.00
+
+    # --- Order --------------------------------------------------------------
+    OrderItem:
+      type: object
+      required: [id, bookId, bookTitleSnapshot, quantity, unitPrice, lineTotal]
+      properties:
+        id:
+          type: string
+          format: uuid
+        bookId:
+          type: string
+          format: uuid
+        bookTitleSnapshot:
+          type: string
+        quantity:
+          type: integer
+        unitPrice:
+          type: number
+          format: double
+        lineTotal:
+          type: number
+          format: double
+
+    OrderStatusHistoryEntry:
+      type: object
+      required: [id, status, changedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING_PAYMENT, CONFIRMED, PROCESSING, SHIPPED, DELIVERED, CANCELLED, PAYMENT_FAILED]
+        changedAt:
+          type: string
+          format: date-time
+        changedBy:
+          type: string
+          format: uuid
+          nullable: true
+        note:
+          type: string
+          nullable: true
+
+    AddressSnapshot:
+      type: object
+      description: Immutable address copy embedded in order
+      required: [recipientName, line1, city, state, country, postalCode, phone]
+      properties:
+        recipientName:
+          type: string
+        line1:
+          type: string
+        line2:
+          type: string
+          nullable: true
+        city:
+          type: string
+        state:
+          type: string
+        country:
+          type: string
+        postalCode:
+          type: string
+        phone:
+          type: string
+
+    OrderSummary:
+      type: object
+      required: [id, orderNumber, status, totalAmount, placedAt, itemCount]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderNumber:
+          type: string
+          example: ORD-20260001
+        status:
+          type: string
+          enum: [PENDING_PAYMENT, CONFIRMED, PROCESSING, SHIPPED, DELIVERED, CANCELLED, PAYMENT_FAILED]
+        subtotal:
+          type: number
+          format: double
+        shippingFee:
+          type: number
+          format: double
+        giftPointsDiscount:
+          type: number
+          format: double
+        totalAmount:
+          type: number
+          format: double
+        giftPointsRedeemed:
+          type: integer
+        giftPointsEarned:
+          type: integer
+        paymentMethod:
+          type: string
+          enum: [CREDIT_CARD, DEBIT_CARD, UPI, WALLET]
+          nullable: true
+        placedAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        itemCount:
+          type: integer
+
+    OrderDetail:
+      allOf:
+        - $ref: '#/components/schemas/OrderSummary'
+        - type: object
+          required: [items, addressSnapshot, statusHistory]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OrderItem'
+            addressSnapshot:
+              $ref: '#/components/schemas/AddressSnapshot'
+            statusHistory:
+              type: array
+              items:
+                $ref: '#/components/schemas/OrderStatusHistoryEntry'
+            version:
+              type: integer
+            cancellable:
+              type: boolean
+              description: >
+                True if status is CONFIRMED or PROCESSING AND
+                placedAt is within 48 hours ago (for customers).
+                Always true for ADMIN if status is pre-SHIPPED.
+
+    CheckoutRequest:
+      type: object
+      required: [addressId, paymentMethod]
+      properties:
+        addressId:
+          type: string
+          format: uuid
+          description: Existing saved address ID
+        paymentMethod:
+          type: string
+          enum: [CREDIT_CARD, DEBIT_CARD, UPI, WALLET]
+        giftPointsToRedeem:
+          type: integer
+          minimum: 0
+          default: 0
+          description: >
+            Number of gift points to redeem. 0 = none.
+            Must not exceed balance or floor(subtotal / 0.10).
+
+    CancelOrderRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: Optional cancellation reason (stored in status history note)
+
+    # --- Payment ------------------------------------------------------------
+    PaymentInitiateRequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          type: string
+          enum: [CREDIT_CARD, DEBIT_CARD, UPI, WALLET]
+          description: Must match the method stored on the order
+
+    PaymentInitiateResponse:
+      type: object
+      required: [paymentId, status, amount, clientToken]
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING]
+        amount:
+          type: number
+          format: double
+        clientToken:
+          type: string
+          description: Gateway-issued client token or redirect URL for checkout
+        expiresAt:
+          type: string
+          format: date-time
+
+    PaymentStatus:
+      type: object
+      required: [id, orderId, method, status, amount, initiatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        method:
+          type: string
+          enum: [CREDIT_CARD, DEBIT_CARD, UPI, WALLET]
+        status:
+          type: string
+          enum: [PENDING, SUCCESS, FAILED, REFUNDED]
+        amount:
+          type: number
+          format: double
+        gatewayTxnId:
+          type: string
+          nullable: true
+          description: Gateway transaction ID (set on success)
+        maskedAccount:
+          type: string
+          nullable: true
+          description: Last-4 digits of card or masked VPA
+        initiatedAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    PaymentCallbackRequest:
+      type: object
+      required: [gatewayTxnId, status]
+      description: >
+        Webhook payload from the payment gateway. Idempotent;
+        duplicate calls for the same gatewayTxnId are silently accepted.
+      properties:
+        gatewayTxnId:
+          type: string
+          description: Unique gateway transaction ID
+        status:
+          type: string
+          enum: [SUCCESS, FAILED]
+        maskedAccount:
+          type: string
+          nullable: true
+        gatewaySignature:
+          type: string
+          description: HMAC signature for webhook verification (validated server-side)
+
+    # --- Recommendations ----------------------------------------------------
+    RecommendationItem:
+      type: object
+      required: [book, reason]
+      properties:
+        book:
+          $ref: '#/components/schemas/BookSummary'
+        reason:
+          type: string
+          enum: [CO_PURCHASE, POPULAR_IN_CATEGORY, BESTSELLER]
+          description: Signal driving this recommendation
+
+    # --- Wishlist -----------------------------------------------------------
+    Wishlist:
+      type: object
+      required: [id, name, items]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: My Wishlist
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WishlistItem'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    WishlistItem:
+      type: object
+      required: [id, book, addedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        book:
+          $ref: '#/components/schemas/BookSummary'
+        addedAt:
+          type: string
+          format: date-time
+
+    AddWishlistItemRequest:
+      type: object
+      required: [bookId]
+      properties:
+        bookId:
+          type: string
+          format: uuid
+
+    # --- Review -------------------------------------------------------------
+    Review:
+      type: object
+      required: [id, bookId, userId, orderId, rating, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        bookId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        title:
+          type: string
+          nullable: true
+        body:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED]
+        moderatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ReviewCreateRequest:
+      type: object
+      required: [orderId, rating]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+          description: Order that proves purchase of this book
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        title:
+          type: string
+          maxLength: 200
+          nullable: true
+        body:
+          type: string
+          nullable: true
+
+    ReviewUpdateRequest:
+      type: object
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        title:
+          type: string
+          maxLength: 200
+          nullable: true
+        body:
+          type: string
+          nullable: true
+
+    ReviewModerateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [APPROVED, REJECTED]
+
+  # -------------------------------------------------------------------------
+  # Reusable Responses
+  # -------------------------------------------------------------------------
+  responses:
+    BadRequest:
+      description: 400 Bad Request — malformed request syntax
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://bookstore.in/problems/bad-request
+            title: Bad Request
+            status: 400
+            detail: Request body is not valid JSON.
+
+    Unauthorized:
+      description: 401 Unauthorized — missing or invalid JWT
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://bookstore.in/problems/unauthorized
+            title: Unauthorized
+            status: 401
+            detail: Access token is missing or has expired.
+
+    Forbidden:
+      description: 403 Forbidden — insufficient role
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://bookstore.in/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: ADMIN role required for this operation.
+
+    NotFound:
+      description: 404 Not Found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://bookstore.in/problems/not-found
+            title: Not Found
+            status: 404
+            detail: The requested resource does not exist.
+
+    Conflict:
+      description: 409 Conflict — unique constraint violation or state conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://bookstore.in/problems/conflict
+            title: Conflict
+            status: 409
+            detail: A user with this email already exists.
+
+    UnprocessableEntity:
+      description: 422 Unprocessable Entity — business rule violation or validation error
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://bookstore.in/problems/validation-error
+            title: Validation Error
+            status: 422
+            detail: Gift points to redeem exceed current balance.
+
+    InternalServerError:
+      description: 500 Internal Server Error
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://bookstore.in/problems/internal-error
+            title: Internal Server Error
+            status: 500
+            detail: An unexpected error occurred. Please retry.
+
+# ===========================================================================
+# Paths
+# ===========================================================================
+paths:
+
+  # -------------------------------------------------------------------------
+  # Health
+  # -------------------------------------------------------------------------
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness / readiness probe
+      description: >
+        Returns 200 with service status and version. No auth required.
+        **Access:** GUEST
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version, timestamp]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  version:
+                    type: string
+                    example: 1.0.0
+                  timestamp:
+                    type: string
+                    format: date-time
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Auth
+  # -------------------------------------------------------------------------
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      summary: Register a new customer account
+      description: >
+        Creates a new user with role `CUSTOMER`. Returns access token immediately.
+        **Access:** GUEST
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: Authenticate and obtain JWT tokens
+      description: >
+        Returns a short-lived access token in the response body and sets
+        a long-lived refresh token in an `httpOnly` `Secure` `SameSite=Strict` cookie.
+        **Access:** GUEST
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                example: refreshToken=<token>; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh; Max-Age=604800
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Issue a new access token using the refresh token cookie
+      description: >
+        Reads the `refreshToken` httpOnly cookie and issues a new access token.
+        The old refresh token is rotated (revoked and replaced).
+        **Access:** GUEST (refresh token in cookie acts as credential)
+      responses:
+        '200':
+          description: New access token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutUser
+      summary: Revoke the refresh token and clear the cookie
+      description: >
+        Revokes the current refresh token and clears the `refreshToken` cookie.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Logged out successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Get the authenticated user's profile
+      description: >
+        Returns the profile of the currently authenticated user.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Categories
+  # -------------------------------------------------------------------------
+  /categories:
+    get:
+      tags: [Categories]
+      operationId: listCategories
+      summary: List all categories (flat list)
+      description: >
+        Returns all active, non-deleted categories sorted by `sortOrder`.
+        **Access:** GUEST
+      responses:
+        '200':
+          description: Category list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Category'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Categories]
+      operationId: createCategory
+      summary: Create a new category
+      description: >
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryCreateRequest'
+      responses:
+        '201':
+          description: Category created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /categories/tree:
+    get:
+      tags: [Categories]
+      operationId: getCategoryTree
+      summary: Get full category tree (hierarchical)
+      description: >
+        Returns the category tree with nested `children` arrays.
+        Suitable for rendering navigation menus in a single request (FR-18).
+        **Access:** GUEST
+      responses:
+        '200':
+          description: Category tree
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    description: Root-level categories with nested children
+                    items:
+                      $ref: '#/components/schemas/Category'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /categories/{categoryId}:
+    get:
+      tags: [Categories]
+      operationId: getCategoryById
+      summary: Get a category by ID
+      description: >
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/CategoryIdParam'
+      responses:
+        '200':
+          description: Category detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      tags: [Categories]
+      operationId: updateCategory
+      summary: Update a category
+      description: >
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CategoryIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryUpdateRequest'
+      responses:
+        '200':
+          description: Updated category
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags: [Categories]
+      operationId: deleteCategory
+      summary: Soft-delete a category
+      description: >
+        Sets `is_deleted = true`. Books in the category are not affected.
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CategoryIdParam'
+      responses:
+        '204':
+          description: Category deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /categories/{categoryId}/books:
+    get:
+      tags: [Categories]
+      operationId: getBooksByCategory
+      summary: List books in a category (paginated)
+      description: >
+        Returns all active books whose `primary_category_id` matches,
+        or whose tag category IDs include this category.
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/CategoryIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [price, avgRating, bestSellerRank, title]
+            default: bestSellerRank
+        - $ref: '#/components/parameters/SortOrderParam'
+        - name: inStock
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Paginated book list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookSummary'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Publishers
+  # -------------------------------------------------------------------------
+  /publishers:
+    get:
+      tags: [Publishers]
+      operationId: listPublishers
+      summary: List all publishers
+      description: >
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [name]
+            default: name
+        - $ref: '#/components/parameters/SortOrderParam'
+      responses:
+        '200':
+          description: Paginated publisher list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Publisher'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Publishers]
+      operationId: createPublisher
+      summary: Create a new publisher
+      description: >
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublisherWriteRequest'
+      responses:
+        '201':
+          description: Publisher created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publisher'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /publishers/{publisherId}:
+    get:
+      tags: [Publishers]
+      operationId: getPublisherById
+      summary: Get a publisher by ID
+      description: >
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/PublisherIdParam'
+      responses:
+        '200':
+          description: Publisher detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publisher'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      tags: [Publishers]
+      operationId: updatePublisher
+      summary: Update a publisher
+      description: >
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PublisherIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublisherWriteRequest'
+      responses:
+        '200':
+          description: Updated publisher
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publisher'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /publishers/{publisherId}/books:
+    get:
+      tags: [Publishers]
+      operationId: getBooksByPublisher
+      summary: List books by publisher (paginated)
+      description: >
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/PublisherIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [price, avgRating, title]
+            default: title
+        - $ref: '#/components/parameters/SortOrderParam'
+      responses:
+        '200':
+          description: Paginated book list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookSummary'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Authors
+  # -------------------------------------------------------------------------
+  /authors:
+    get:
+      tags: [Authors]
+      operationId: listAuthors
+      summary: List all authors
+      description: >
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [fullName]
+            default: fullName
+        - $ref: '#/components/parameters/SortOrderParam'
+        - name: q
+          in: query
+          description: Keyword search on author name
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated author list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Author'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Authors]
+      operationId: createAuthor
+      summary: Create a new author
+      description: >
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorWriteRequest'
+      responses:
+        '201':
+          description: Author created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Author'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /authors/{authorId}:
+    get:
+      tags: [Authors]
+      operationId: getAuthorById
+      summary: Get an author by ID
+      description: >
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/AuthorIdParam'
+      responses:
+        '200':
+          description: Author detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Author'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      tags: [Authors]
+      operationId: updateAuthor
+      summary: Update an author
+      description: >
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AuthorIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorWriteRequest'
+      responses:
+        '200':
+          description: Updated author
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Author'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /authors/{authorId}/books:
+    get:
+      tags: [Authors]
+      operationId: getBooksByAuthor
+      summary: List books by author (paginated)
+      description: >
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/AuthorIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [price, avgRating, title]
+            default: title
+        - $ref: '#/components/parameters/SortOrderParam'
+      responses:
+        '200':
+          description: Paginated book list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookSummary'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Books
+  # -------------------------------------------------------------------------
+  /books:
+    get:
+      tags: [Books]
+      operationId: listBooks
+      summary: List / search books with filters, sorting, and pagination
+      description: >
+        Full-text keyword search + filter + sort + paginate.
+        Supports all criteria from FR-14, FR-15, FR-16, FR-17.
+        **Access:** GUEST
+      parameters:
+        - name: q
+          in: query
+          description: Full-text keyword search (title, subtitle, author, ISBN)
+          schema:
+            type: string
+            example: distributed systems
+        - name: categoryId
+          in: query
+          description: Filter by primary or tag category UUID
+          schema:
+            type: string
+            format: uuid
+        - name: publisherId
+          in: query
+          description: Filter by publisher UUID
+          schema:
+            type: string
+            format: uuid
+        - name: authorId
+          in: query
+          description: Filter by author UUID
+          schema:
+            type: string
+            format: uuid
+        - name: minPrice
+          in: query
+          schema:
+            type: number
+            format: double
+            minimum: 0
+        - name: maxPrice
+          in: query
+          schema:
+            type: number
+            format: double
+            minimum: 0
+        - name: minRating
+          in: query
+          description: Minimum average rating (0–5)
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 5
+        - name: inStock
+          in: query
+          description: Filter to in-stock books only
+          schema:
+            type: boolean
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [relevance, price, avgRating, bestSellerRank, title]
+            default: relevance
+        - $ref: '#/components/parameters/SortOrderParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated book list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookSummary'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Books]
+      operationId: createBook
+      summary: Add a new book to the catalogue
+      description: >
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookCreateRequest'
+      responses:
+        '201':
+          description: Book created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /books/{bookId}:
+    get:
+      tags: [Books]
+      operationId: getBookById
+      summary: Get full book detail with computed delivery dates
+      description: >
+        Returns book detail including computed `deliveryEarliestDate`
+        and `deliveryLatestDate` based on today's date + min/max days (FR-20).
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+      responses:
+        '200':
+          description: Book detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      tags: [Books]
+      operationId: updateBook
+      summary: Partially update a book
+      description: >
+        Only provided fields are updated.
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookUpdateRequest'
+      responses:
+        '200':
+          description: Updated book
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags: [Books]
+      operationId: deleteBook
+      summary: Soft-delete a book
+      description: >
+        Sets `is_deleted = true` and `is_active = false`.
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+      responses:
+        '204':
+          description: Book deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /books/{bookId}/related:
+    get:
+      tags: [Books]
+      operationId: getRelatedBooks
+      summary: Get related books for a given book
+      description: >
+        Returns up to 10 related books from the `book_related` table (FR-21).
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+      responses:
+        '200':
+          description: Related books list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 10
+                    items:
+                      $ref: '#/components/schemas/BookSummary'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Cart
+  # -------------------------------------------------------------------------
+  /cart:
+    get:
+      tags: [Cart]
+      operationId: getCart
+      summary: Get the current user's active cart
+      description: >
+        Returns the ACTIVE cart with all items, computed subtotal,
+        shipping fee, gift-point preview discount, and estimated total.
+        Creates an empty cart if none exists.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Active cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags: [Cart]
+      operationId: clearCart
+      summary: Remove all items from the cart
+      description: >
+        Deletes all cart items. Cart remains in ACTIVE status.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Cart cleared
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /cart/items:
+    post:
+      tags: [Cart]
+      operationId: addCartItem
+      summary: Add a book to the cart
+      description: >
+        If the book is already in the cart, its quantity is incremented by
+        the requested amount. If the book is out of stock it can still be
+        added (stock is checked at checkout per FR-27).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCartItemRequest'
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /cart/items/{bookId}:
+    patch:
+      tags: [Cart]
+      operationId: updateCartItem
+      summary: Update quantity of a cart item
+      description: >
+        Set `quantity` to 0 to remove the item (FR-26).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCartItemRequest'
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags: [Cart]
+      operationId: removeCartItem
+      summary: Remove a specific book from the cart
+      description: >
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+      responses:
+        '200':
+          description: Updated cart after removal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Addresses
+  # -------------------------------------------------------------------------
+  /addresses:
+    get:
+      tags: [Addresses]
+      operationId: listAddresses
+      summary: List all delivery addresses for the current user
+      description: >
+        Returns up to 5 non-deleted addresses ordered by `isDefault` desc, then `createdAt` desc.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Address list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 5
+                    items:
+                      $ref: '#/components/schemas/Address'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Addresses]
+      operationId: createAddress
+      summary: Add a new delivery address
+      description: >
+        Maximum 5 addresses per user (FR-31).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddressWriteRequest'
+      responses:
+        '201':
+          description: Address created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /addresses/{addressId}:
+    get:
+      tags: [Addresses]
+      operationId: getAddressById
+      summary: Get a specific address
+      description: >
+        **Access:** CUSTOMER (own address only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AddressIdParam'
+      responses:
+        '200':
+          description: Address detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      tags: [Addresses]
+      operationId: updateAddress
+      summary: Update an existing address
+      description: >
+        **Access:** CUSTOMER (own address only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AddressIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddressWriteRequest'
+      responses:
+        '200':
+          description: Updated address
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags: [Addresses]
+      operationId: deleteAddress
+      summary: Soft-delete an address
+      description: >
+        **Access:** CUSTOMER (own address only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AddressIdParam'
+      responses:
+        '204':
+          description: Address deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /addresses/{addressId}/set-default:
+    post:
+      tags: [Addresses]
+      operationId: setDefaultAddress
+      summary: Mark an address as the default
+      description: >
+        Clears `isDefault` on all other addresses for this user, then
+        sets it on the specified address (FR-32).
+        **Access:** CUSTOMER (own address only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AddressIdParam'
+      responses:
+        '200':
+          description: Address is now the default
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Gift Points
+  # -------------------------------------------------------------------------
+  /gift-points:
+    get:
+      tags: [GiftPoints]
+      operationId: getGiftPointBalance
+      summary: Get current gift-point balance
+      description: >
+        Returns balance and monetary equivalent (1 pt = ₹0.10).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Gift-point balance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftPointBalance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /gift-points/ledger:
+    get:
+      tags: [GiftPoints]
+      operationId: getGiftPointLedger
+      summary: Get gift-point transaction history
+      description: >
+        Returns the full ledger for the authenticated user, most recent first.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated gift-point ledger
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GiftPointLedgerEntry'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /gift-points/preview:
+    get:
+      tags: [GiftPoints]
+      operationId: previewGiftPointRedemption
+      summary: Preview how many points can be redeemed for the current cart
+      description: >
+        Returns `maxRedeemablePoints` and `maxDiscount` based on the
+        active cart subtotal and the user's current balance (FR-37).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Redemption preview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GiftPointRedemptionPreview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Orders
+  # -------------------------------------------------------------------------
+  /orders:
+    get:
+      tags: [Orders]
+      operationId: listOrders
+      summary: List order history (paginated, most recent first)
+      description: >
+        Returns the authenticated user's orders sorted by `placedAt` descending.
+        ADMIN may pass `userId` query param to fetch any user's orders.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: status
+          in: query
+          description: Filter by order status
+          schema:
+            type: string
+            enum: [PENDING_PAYMENT, CONFIRMED, PROCESSING, SHIPPED, DELIVERED, CANCELLED, PAYMENT_FAILED]
+        - name: userId
+          in: query
+          description: (ADMIN only) Filter by specific user UUID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Paginated order history
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderSummary'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Orders]
+      operationId: createOrder
+      summary: Checkout — create an order from the active cart
+      description: |
+        Places an order from the user's active cart. Steps performed atomically:
+        1. Validates stock availability for all items (FR-27).
+        2. Optionally deducts `giftPointsToRedeem` from the user's balance (FR-36, FR-37).
+        3. Creates the order with status `PENDING_PAYMENT`.
+        4. Transitions the cart to `CHECKED_OUT`.
+
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+      responses:
+        '201':
+          description: Order created with status PENDING_PAYMENT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /orders/{orderId}:
+    get:
+      tags: [Orders]
+      operationId: getOrderById
+      summary: Get order detail with items and status history
+      description: >
+        Returns full order detail including immutable address snapshot,
+        all line items, and complete status history (FR-28, FR-20).
+        **Access:** CUSTOMER (own orders) | ADMIN (any order)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdParam'
+      responses:
+        '200':
+          description: Order detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /orders/{orderId}/cancel:
+    post:
+      tags: [Orders]
+      operationId: cancelOrder
+      summary: Cancel an order
+      description: |
+        **Customer rules (FR-47):** May cancel only if:
+        - Status is `CONFIRMED` or `PROCESSING`
+        - `placedAt` is within the last 48 hours
+
+        **Admin rules (FR-49):** May cancel any order with status before `SHIPPED`.
+
+        On success:
+        - Order status → `CANCELLED`
+        - Stock is restored
+        - Redeemed gift points are credited back (FR-48)
+
+        **Access:** CUSTOMER (own order, 48-h window) | ADMIN (any pre-shipped order)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelOrderRequest'
+      responses:
+        '200':
+          description: Order cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /orders/{orderId}/buy-again:
+    post:
+      tags: [Orders]
+      operationId: buyAgain
+      summary: Re-add all items from a past order to the active cart
+      description: >
+        Copies all order items back into the user's current active cart,
+        incrementing quantity for items already present (FR-29).
+        **Access:** CUSTOMER (own past orders)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdParam'
+      responses:
+        '200':
+          description: Updated cart after adding past order items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Payments
+  # -------------------------------------------------------------------------
+  /payments/orders/{orderId}/initiate:
+    post:
+      tags: [Payments]
+      operationId: initiatePayment
+      summary: Initiate a payment for an order
+      description: |
+        Creates a `Payment` record with status `PENDING` and returns a
+        gateway client token or redirect URL (FR-41).
+
+        **Supported methods:** CREDIT_CARD, DEBIT_CARD, UPI, WALLET
+
+        **Access:** CUSTOMER (own order in PENDING_PAYMENT status)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentInitiateRequest'
+      responses:
+        '201':
+          description: Payment initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentInitiateResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /payments/orders/{orderId}/status:
+    get:
+      tags: [Payments]
+      operationId: getPaymentStatus
+      summary: Get payment status for an order
+      description: >
+        **Access:** CUSTOMER (own order) | ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderIdParam'
+      responses:
+        '200':
+          description: Payment status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /payments/callback:
+    post:
+      tags: [Payments]
+      operationId: paymentCallback
+      summary: Payment gateway webhook / callback
+      description: |
+        Receives the payment result from the gateway.
+        Idempotent: duplicate calls for the same `gatewayTxnId` return 200
+        without re-processing (NFR-05, FR-42).
+
+        **On SUCCESS:** order → CONFIRMED, stock decremented, gift points earned.
+        **On FAILED:** order → PAYMENT_FAILED, cart preserved.
+
+        **Access:** No JWT required; secured by gateway HMAC signature verification.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentCallbackRequest'
+      responses:
+        '200':
+          description: Callback processed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [received]
+                properties:
+                  received:
+                    type: boolean
+                    example: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Recommendations
+  # -------------------------------------------------------------------------
+  /recommendations:
+    get:
+      tags: [Recommendations]
+      operationId: getRecommendations
+      summary: Get personalised book recommendations
+      description: |
+        **For authenticated CUSTOMER:** Returns books frequently co-purchased
+        with items in the user's order history (FR-30).
+
+        **For GUEST or new user with no order history:** Falls back to
+        site-wide bestsellers / top-rated books.
+
+        **Access:** GUEST (fallback) | CUSTOMER (personalised)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          description: Number of recommendations (default 10, max 20)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+      responses:
+        '200':
+          description: Recommendation list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RecommendationItem'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Wishlist
+  # -------------------------------------------------------------------------
+  /wishlist:
+    get:
+      tags: [Wishlist]
+      operationId: getWishlist
+      summary: Get the authenticated user's wishlist
+      description: >
+        Returns the default wishlist with all items and book summaries.
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Wishlist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Wishlist'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /wishlist/items:
+    post:
+      tags: [Wishlist]
+      operationId: addWishlistItem
+      summary: Add a book to the wishlist
+      description: >
+        Silently succeeds if the book is already in the wishlist (idempotent).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddWishlistItemRequest'
+      responses:
+        '201':
+          description: Book added to wishlist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WishlistItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /wishlist/items/{itemId}:
+    delete:
+      tags: [Wishlist]
+      operationId: removeWishlistItem
+      summary: Remove a book from the wishlist
+      description: >
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WishlistItemIdParam'
+      responses:
+        '204':
+          description: Item removed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /wishlist/items/{itemId}/move-to-cart:
+    post:
+      tags: [Wishlist]
+      operationId: moveWishlistItemToCart
+      summary: Move a wishlist item into the active cart
+      description: >
+        Adds the book to the cart (quantity 1) and removes it from the wishlist (FR-51).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/WishlistItemIdParam'
+      responses:
+        '200':
+          description: Item moved; returns updated cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # -------------------------------------------------------------------------
+  # Reviews
+  # -------------------------------------------------------------------------
+  /books/{bookId}/reviews:
+    get:
+      tags: [Reviews]
+      operationId: listBookReviews
+      summary: List approved reviews for a book
+      description: >
+        Returns `APPROVED` reviews only. Sorted by `createdAt` desc.
+        **Access:** GUEST
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt, rating]
+            default: createdAt
+        - $ref: '#/components/parameters/SortOrderParam'
+      responses:
+        '200':
+          description: Paginated review list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Review'
+                  meta:
+                    $ref: '#/components/schemas/PaginatedMeta'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Reviews]
+      operationId: createReview
+      summary: Submit a review for a book
+      description: >
+        The reviewer must have purchased the book (validated via `orderId`).
+        Only one review per user per book is permitted (FR-52).
+        Review starts with status `PENDING` (FR-53).
+        **Access:** CUSTOMER
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewCreateRequest'
+      responses:
+        '201':
+          description: Review submitted (status PENDING)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /books/{bookId}/reviews/{reviewId}:
+    patch:
+      tags: [Reviews]
+      operationId: updateReview
+      summary: Update a customer's own review
+      description: >
+        A customer may edit their own `PENDING` or `APPROVED` review.
+        Editing resets status to `PENDING` for re-moderation.
+        **Access:** CUSTOMER (own review)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+        - $ref: '#/components/parameters/ReviewIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewUpdateRequest'
+      responses:
+        '200':
+          description: Review updated (status reset to PENDING)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags: [Reviews]
+      operationId: deleteReview
+      summary: Delete a review
+      description: >
+        A customer may soft-delete their own review.
+        An admin may soft-delete any review.
+        **Access:** CUSTOMER (own review) | ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+        - $ref: '#/components/parameters/ReviewIdParam'
+      responses:
+        '204':
+          description: Review deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /books/{bookId}/reviews/{reviewId}/moderate:
+    post:
+      tags: [Reviews]
+      operationId: moderateReview
+      summary: Approve or reject a review
+      description: >
+        On `APPROVED`: book's `avg_rating` and `review_count` are updated atomically.
+        **Access:** ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BookIdParam'
+        - $ref: '#/components/parameters/ReviewIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewModerateRequest'
+      responses:
+        '200':
+          description: Review moderated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'

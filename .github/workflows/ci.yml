@@ -1,0 +1,139 @@
+# =============================================================================
+# .github/workflows/ci.yml
+#
+# CI pipeline for the Bookstore API.
+# Triggered on: push / pull_request to main
+#
+# Jobs:
+#   lint-and-build  — npm ci → tsc type-check → tsc build
+#   test            — vitest integration suite (in-memory SQLite)
+#   validate-openapi — Spectral lint of api/openapi.yaml
+#   docker-build    — docker buildx build (no push; proves image builds)
+# =============================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+# Cancel in-progress runs on the same branch to save CI minutes
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+
+  # ── 1. Type-check + build ───────────────────────────────────────────────────
+  lint-and-build:
+    name: Type-check & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript type-check (no emit)
+        run: npx tsc --noEmit
+
+      - name: Build (emit JS)
+        run: npx tsc
+
+      - name: Upload dist artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 1
+
+  # ── 2. Integration tests ────────────────────────────────────────────────────
+  test:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: lint-and-build
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Vitest integration suite
+        run: npm test
+        env:
+          NODE_ENV: test
+
+      - name: Upload coverage (if generated)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ── 3. OpenAPI validation ───────────────────────────────────────────────────
+  validate-openapi:
+    name: Validate OpenAPI spec
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install Spectral CLI
+        run: npm install -g @stoplight/spectral-cli@6
+
+      - name: Lint OpenAPI spec with Spectral (OAS ruleset)
+        run: spectral lint api/openapi.yaml --ruleset https://unpkg.com/@stoplight/spectral-owasp-ruleset@1/dist/ruleset.mjs --fail-severity warn
+
+  # ── 4. Docker image build ───────────────────────────────────────────────────
+  docker-build:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    needs: lint-and-build
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Pull Red Hat UBI base image. In production CI, authenticate to
+      # registry.redhat.io via org secrets before this step.
+      - name: Build Docker image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          tags: bookstore-api:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # Build args can be used to inject build-time metadata
+          build-args: |
+            BUILD_SHA=${{ github.sha }}

@@ -1,0 +1,83 @@
+# =============================================================================
+# docker-compose.yml — Local development stack
+#
+# Services:
+#   api      — Bookstore REST API (Node.js 22 / TypeScript)
+#   postgres — PostgreSQL 16 (auto-initialized with schema + seed data)
+#
+# Usage:
+#   docker compose up --build          # first run (builds API image + seeds DB)
+#   docker compose up                  # subsequent runs
+#   docker compose down -v             # stop + remove volumes
+# =============================================================================
+
+services:
+
+  # ── PostgreSQL 16 ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: bookstore_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bookstore
+      POSTGRES_USER: bookstore_user
+      # In production use Docker Secrets or an external secrets manager.
+      # This value is safe for local development only.
+      POSTGRES_PASSWORD: bookstore_dev_password
+    ports:
+      - "127.0.0.1:5432:5432"          # bind to localhost only
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # Init scripts run once on first container start (alphabetical order)
+      - ./db/postgres/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./db/postgres/002_seed.sql:/docker-entrypoint-initdb.d/002_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bookstore_user -d bookstore"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # ── Bookstore API ─────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    container_name: bookstore_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"          # bind to localhost only
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # SQLite is used in dev (default). Set DB_PATH for SQLite or add a
+      # DATABASE_URL env var for a future pg adapter.
+      DB_PATH: /app/data/bookstore.db
+      # IMPORTANT: rotate these secrets before any shared/cloud deployment.
+      # In production, inject via AWS Secrets Manager / IBM Secrets Manager.
+      JWT_SECRET: ${JWT_SECRET:-change-me-local-dev-jwt-secret-min-64-chars-00000}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-me-local-dev-refresh-secret-min-64-chars}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+    volumes:
+      # Persist the SQLite database across container restarts
+      - api_data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e",
+             "require('http').get('http://127.0.0.1:3000/health', r => { process.exit(r.statusCode === 200 ? 0 : 1) }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+# ── Named volumes ─────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    driver: local
+  api_data:
+    driver: local
